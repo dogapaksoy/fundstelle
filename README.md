@@ -86,7 +86,7 @@ separate retrieval errors from generation errors.
   lawyer's norm is shown for 57% of the questions instead of 32%, and the answer cites it
   for 35% instead of 25%.
 - **Now generation is the bottleneck.** When the lawyer's norm is shown, the 4B model
-  cites it in 61% of cases (35 of 57); the oracle gives the same 62%. Among eight
+  cites it for 14 of 23 questions (61%); the oracle gives the same 62%. Among eight
   plausible passages it often picks related but secondary ones, and it simplifies more
   (16% of kept rules flagged, 91% accepted by NLI): the new passages are longer, more
   conditional norms. A stronger model is the next lever, not more retrieval.
