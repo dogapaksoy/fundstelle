@@ -72,18 +72,24 @@ are often also relevant. All per-question rankings are in
 ### Answers: what reaches the user
 
 40 test questions (20 BGB, 10 StGB, 10 ZPO), Qwen3-4B (Q4, local), top 8 passages of
-the fine-tuned retriever. *Oracle* puts the passages of the lawyer's norms first, to
+a retriever. *Oracle* puts the passages of the lawyer's norms first, to
 separate retrieval errors from generation errors.
 
 | condition | lawyer's norm shown | answer cites lawyer's norm | rules NLI accepts | accepted rules flagged | no answer | s / answer |
 |---|---|---|---|---|---|---|
-| top 8 Absätze (default) | 32% | 25% | 97% | 8% | 10% | 145 |
-| top 4 norms, all their Absätze | 28% | 20% | 91% | 16% | 12% | 186 |
+| **top 8 Absätze, direct + similar cases (best retriever)** | **57%** | **35%** | 91% | 16% | 10% | 146 |
+| top 8 Absätze, fine-tuned e5-small (10k) only | 32% | 25% | 97% | 8% | 10% | 145 |
+| top 4 norms, all their Absätze (10k retriever) | 28% | 20% | 91% | 16% | 12% | 186 |
 | oracle: lawyer's norms shown first | 100% | 62% | 92% | 17% | 15% | 166 |
 
-- **Retrieval is the bottleneck.** When the lawyer's norm is among the passages, the model
-  cites it in most cases (10 of 13 questions with retrieval, 62% with the oracle). Without
-  it, it can't.
+- **Better retrieval carries through to the answers.** With similar-case voting the
+  lawyer's norm is shown for 57% of the questions instead of 32%, and the answer cites it
+  for 35% instead of 25%.
+- **Now generation is the bottleneck.** When the lawyer's norm is shown, the 4B model
+  cites it in 61% of cases (35 of 57); the oracle gives the same 62%. Among eight
+  plausible passages it often picks related but secondary ones, and it simplifies more
+  (16% of kept rules flagged, 91% accepted by NLI): the new passages are longer, more
+  conditional norms. A stronger model is the next lever, not more retrieval.
 - **Showing whole norms did not help.** The worked example below suggested it: the
   model saw § 573 Abs. 1 but not Abs. 2 Nr. 2, the Absatz that makes a landlord's own need
   a legitimate reason. Showing the top 4 norms with all their Absätze covers fewer
