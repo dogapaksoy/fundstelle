@@ -7,3 +7,5 @@ results/*.log
 .ruff_cache/
 models/
 results/answers-smoke/
+space/web/*.json
+space/web/*.i8

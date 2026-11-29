@@ -9,8 +9,10 @@ Kündigung des Vermieters, berechtigtes Interesse"*. `fundstelle` (German for th
 place a citation points to) bridges the two for the German Civil Code (BGB), Criminal
 Code (StGB) and Code of Civil Procedure (ZPO), and runs on a laptop CPU.
 
-The fine-tuned retrieval model is on Hugging Face:
-[dogapaksoyy/fundstelle-e5-small-gerlayqa](https://huggingface.co/dogapaksoyy/fundstelle-e5-small-gerlayqa).
+**Try it:** [huggingface.co/spaces/dogapaksoyy/fundstelle](https://huggingface.co/spaces/dogapaksoyy/fundstelle)
+finds the statutes for your question **entirely in the browser**: the fine-tuned model
+runs as int8 ONNX in transformers.js, the question never leaves the device, and no server
+is needed. Model: [dogapaksoyy/fundstelle-e5-small-gerlayqa](https://huggingface.co/dogapaksoyy/fundstelle-e5-small-gerlayqa).
 
 It is evaluated on **real questions**: 1,000 held-out questions that people posted to an
 online legal advice forum, each answered by a lawyer who cited the norms they relied on
@@ -207,6 +209,22 @@ Jahren dort. Darf er das, und wie lange habe ich Zeit?"*
   Abs. 2 Nr. 2 says it is. The check guarantees that what is attributed to a statute is
   in the statute; it can't make a 4B model reason like a lawyer. A stronger model behind
   `FUNDSTELLE_LLM=openai:...` is the obvious next step.
+
+## In-browser demo
+
+The Space ([`space/web/index.html`](space/web/index.html)) is a static page. It loads the
+int8 ONNX export of the fine-tuned model with transformers.js, int8 embeddings of the 8,688
+Absätze and the 22,612 training cases (12 MB), and runs the same fusion as `fundstelle`:
+nearest Absätze + 2 × votes of the 30 most similar cases. A search takes about 1 s after
+the model (118 MB, cached by the browser) has loaded.
+
+Quantising costs little: on the 1,000 test questions the in-browser version reaches 58.9%
+hit@10 against 60.6% at full precision, almost all of it from the int8 query encoder
+(int8 statute and case embeddings change nothing measurable). `python space/build.py
+<model> space/web` rebuilds the data files.
+
+It shows retrieval only: a 4B model would take minutes per answer on a phone, and hosted
+GPU Spaces are not free.
 
 ## Usage
 

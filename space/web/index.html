@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fundstelle</title>
+<style>
+  :root { --bg: #fafaf8; --fg: #1b1b1b; --muted: #666; --line: #ddd; --accent: #1a4fa0;
+          --card: #fff; --badge: #eef3fb; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #161616; --fg: #e8e8e8; --muted: #9a9a9a; --line: #333; --accent: #8fb3ff;
+            --card: #1f1f1f; --badge: #22304a; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+         font: 16px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 1040px; margin: 0 auto; padding: 28px 16px 64px; }
+  h1 { font-size: 1.7rem; margin: 0 0 6px; }
+  .sub { color: var(--muted); margin: 0 0 18px; max-width: 760px; }
+  textarea { width: 100%; min-height: 110px; padding: 12px; font: inherit; color: var(--fg);
+             background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+  .examples { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 14px; }
+  .examples button { font: inherit; font-size: .85rem; padding: 4px 10px; border-radius: 14px;
+                     border: 1px solid var(--line); background: var(--card); color: var(--fg);
+                     cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis;
+                     white-space: nowrap; }
+  #go { font: inherit; padding: 9px 18px; border: 0; border-radius: 8px; background: var(--accent);
+        color: #fff; cursor: pointer; }
+  #go:disabled { opacity: .55; cursor: wait; }
+  #status { color: var(--muted); font-size: .9rem; margin-left: 10px; }
+  .grid { display: grid; grid-template-columns: 3fr 2fr; gap: 24px; margin-top: 22px; }
+  @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px;
+          padding: 14px 16px; margin-bottom: 12px; }
+  .card h3 { margin: 0 0 4px; font-size: 1.05rem; }
+  .cite { color: var(--accent); }
+  .badge { display: inline-block; font-size: .78rem; background: var(--badge); color: var(--fg);
+           border-radius: 10px; padding: 1px 8px; margin-bottom: 6px; }
+  .card p { margin: 6px 0; }
+  details summary { cursor: pointer; color: var(--muted); font-size: .9rem; }
+  .case { border-left: 3px solid var(--line); padding: 2px 0 2px 12px; margin-bottom: 14px;
+          font-size: .92rem; }
+  .case .who { color: var(--muted); font-size: .85rem; }
+  h2 { font-size: 1.05rem; margin: 0 0 10px; }
+  footer { color: var(--muted); font-size: .85rem; margin-top: 36px; }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1>fundstelle</h1>
+  <p class="sub">Beschreiben Sie Ihr rechtliches Problem in eigenen Worten. fundstelle sucht die
+    Vorschriften aus <b>BGB, StGB und ZPO</b>, die eine Anwältin oder ein Anwalt wahrscheinlich
+    zitieren würde, und zeigt ähnliche frühere Fälle. Alles läuft in Ihrem Browser; Ihre Frage
+    verlässt Ihr Gerät nicht. <b>Keine Rechtsberatung.</b></p>
+  <textarea id="q" placeholder="z. B.: Mein Vermieter will mir kündigen, weil seine Tochter einziehen soll …"></textarea>
+  <div class="examples" id="examples"></div>
+  <button id="go" disabled>Vorschriften suchen</button><span id="status">Lade Modell (einmalig ca. 120 MB) …</span>
+  <div class="grid">
+    <section id="norms"></section>
+    <section><h2 id="casesHead" hidden>Ähnliche frühere Fälle</h2><div id="cases"></div></section>
+  </div>
+  <footer>
+    Ranking: ein auf 22.612 echten Fragen feinabgestimmtes Embedding-Modell
+    (<a href="https://huggingface.co/dogapaksoyy/fundstelle-e5-small-gerlayqa">e5-small, int8</a>)
+    kombiniert mit den Vorschriften, die Anwälte in den 30 ähnlichsten Fällen aus
+    <a href="https://huggingface.co/datasets/ViolaCamille/GerLayQA">GerLayQA</a> zitiert haben.
+    Auf 1.000 zurückgehaltenen Fragen ist die vom Anwalt zitierte Vorschrift in 59 % der Fälle
+    unter den ersten zehn. Gesetzestexte: gesetze-im-internet.de.
+    <a href="https://github.com/dogapaksoy/fundstelle">Projekt und Auswertung auf GitHub</a>.
+  </footer>
+</main>
+<script type="module">
+import { pipeline, env } from "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.1.2";
+if (new URLSearchParams(location.search).has("local")) {  // offline testing: model files served next to the page
+  env.allowLocalModels = true; env.allowRemoteModels = false; env.localModelPath = "models/";
+}
+
+const DIM = 384, NEIGHBOURS = 30, CASE_WEIGHT = 2, RRF_C = 60;
+const EXAMPLES = [
+  "Mein Vermieter will mir kündigen, weil seine Tochter in meine Wohnung ziehen soll. Ich wohne seit acht Jahren dort. Darf er das, und wie lange habe ich Zeit?",
+  "Der Hund meines Nachbarn hat mein Kind gebissen. Wer muss für die Arztkosten aufkommen?",
+  "Ich habe online einen gebrauchten Fernseher gekauft, er ist nach zwei Wochen kaputt gegangen. Der Verkäufer sagt, Gewährleistung sei ausgeschlossen.",
+  "Mein Arbeitgeber zahlt seit zwei Monaten keinen Lohn. Was kann ich tun?",
+];
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+const cite = (n) => { const i = n.indexOf(" "); return `${n.slice(i + 1)} ${n.slice(0, i)}`; };
+
+for (const e of EXAMPLES) {
+  const b = document.createElement("button");
+  b.textContent = e; b.title = e;
+  b.onclick = () => { $("q").value = e; run(); };
+  $("examples").append(b);
+}
+
+const [corpus, cases, pBuf, cBuf, embed] = await Promise.all([
+  fetch("corpus.json").then((r) => r.json()),
+  fetch("cases.json").then((r) => r.json()),
+  fetch("passages.i8").then((r) => r.arrayBuffer()),
+  fetch("cases.i8").then((r) => r.arrayBuffer()),
+  pipeline("feature-extraction", "dogapaksoyy/fundstelle-e5-small-gerlayqa", { dtype: "q8" }),
+]).catch((e) => { $("status").textContent = "Fehler beim Laden: " + e.message; throw e; });
+const P = new Int8Array(pBuf), C = new Int8Array(cBuf);
+const normOf = corpus.map(([law, norm]) => `${law} ${norm}`);
+const known = new Set(normOf);
+const byNorm = new Map();
+corpus.forEach((p, i) => { const n = normOf[i]; if (!byNorm.has(n)) byNorm.set(n, []); byNorm.get(n).push(i); });
+
+function scores(M, q) {
+  const n = M.length / DIM, out = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    let s = 0; const o = i * DIM;
+    for (let d = 0; d < DIM; d++) s += M[o + d] * q[d];
+    out[i] = s / 127;
+  }
+  return out;
+}
+const top = (s, k) => Array.from(s.keys()).sort((a, b) => s[b] - s[a]).slice(0, k);
+
+function search(q) {
+  const fused = new Map(), best = new Map();
+  let rank = 0;
+  for (const i of top(scores(P, q), 100)) {
+    const n = normOf[i];
+    if (best.has(n)) continue;
+    best.set(n, i);
+    fused.set(n, (fused.get(n) || 0) + 1 / (RRF_C + rank + 1));
+    rank++;
+  }
+  const cs = scores(C, q), neighbours = top(cs, NEIGHBOURS);
+  const votes = new Map(), counts = new Map();
+  for (const j of neighbours) for (const n of cases[j][1]) {
+    if (!known.has(n)) continue;
+    votes.set(n, (votes.get(n) || 0) + Math.max(cs[j], 0));
+    counts.set(n, (counts.get(n) || 0) + 1);
+  }
+  [...votes.keys()].sort((a, b) => votes.get(b) - votes.get(a))
+    .forEach((n, r) => fused.set(n, (fused.get(n) || 0) + CASE_WEIGHT / (RRF_C + r + 1)));
+  const ranked = [...fused.keys()].sort((a, b) => fused.get(b) - fused.get(a)).slice(0, 8);
+  return { ranked, best, counts, neighbours };
+}
+
+async function run() {
+  const text = $("q").value.trim();
+  if (text.length < 15) { $("status").textContent = "Bitte beschreiben Sie Ihre Frage in ein, zwei Sätzen."; return; }
+  $("go").disabled = true; $("status").textContent = "Suche …";
+  const t0 = performance.now();
+  const out = await embed("query: " + text, { pooling: "mean", normalize: true });
+  const { ranked, best, counts, neighbours } = search(out.data);
+  $("norms").innerHTML = ranked.map((n) => {
+    const lead = best.has(n) ? best.get(n) : byNorm.get(n)[0];
+    const [, , title, body] = corpus[lead];
+    const others = byNorm.get(n).filter((i) => i !== lead).map((i) => `<p>${esc(corpus[i][3])}</p>`).join("");
+    const c = counts.get(n);
+    return `<div class="card"><h3><span class="cite">${esc(cite(n))}</span> – ${esc(title)}</h3>
+      ${c ? `<span class="badge">in ${c} von ${NEIGHBOURS} ähnlichen Fällen zitiert</span>` : ""}
+      <p>${esc(body)}</p>${others ? `<details><summary>ganze Vorschrift</summary>${others}</details>` : ""}</div>`;
+  }).join("");
+  $("casesHead").hidden = false;
+  $("cases").innerHTML = neighbours.slice(0, 4).map((j) => `<div class="case">${esc(cases[j][0])}
+    <div class="who">Anwalt zitierte: ${cases[j][1].map((g) => esc(cite(g))).join(", ")}</div></div>`).join("");
+  $("status").textContent = `${Math.round(performance.now() - t0)} ms`;
+  $("go").disabled = false;
+}
+
+$("go").onclick = run;
+$("q").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) run(); });
+$("go").disabled = false; $("status").textContent = "Bereit.";
+</script>
+</body>
+</html>
