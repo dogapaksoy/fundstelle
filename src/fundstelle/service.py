@@ -31,6 +31,7 @@ from pydantic import BaseModel, Field
 from fundstelle.answer import Answerer, NLISupport, cite, whole_norms
 from fundstelle.corpus import load
 from fundstelle.llm import LlamaCppBackend, OpenAICompatibleBackend
+from fundstelle.retrieval import Cases
 
 log = logging.getLogger("fundstelle")
 STATE: dict = {}
@@ -112,7 +113,12 @@ def ask(q: Query) -> dict:
         norms = int(os.environ.get("FUNDSTELLE_NORMS", "0"))
         if norms:  # show the retrieved norms whole, not only the retrieved Absätze
             shown = whole_norms(shown, STATE["by_norm"], norms)
-        a = STATE["answerer"](q.question, shown)
+        hints = ()
+        cases = next((r for r in getattr(STATE["retriever"], "retrievers", [STATE["retriever"]])
+                      if isinstance(r, Cases)), None)  # fmt: skip
+        if cases is not None:  # tell the model which norms lawyers cited in similar cases
+            (hints,) = cases.votes([q.question])
+        a = STATE["answerer"](q.question, shown, hints)
     except Exception:
         COUNTS["errors"] += 1
         raise
@@ -134,6 +140,7 @@ def ask(q: Query) -> dict:
                 "relevance": p.relevance,
                 "support": p.support,
                 "missing": p.missing,
+                "quote": p.quote,
                 "kept": p in a.kept,
             }
             for p in a.draft

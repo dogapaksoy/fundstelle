@@ -77,12 +77,14 @@ are often also relevant. All per-question rankings are in
 ### Answers: what reaches the user
 
 40 test questions (20 BGB, 10 StGB, 10 ZPO), Qwen3-4B (Q4, local), top 8 passages of
-a retriever. *Oracle* puts the passages of the lawyer's norms first, to
+a retriever. Each condition answers the same 40 questions. *Oracle* puts the passages of the lawyer's norms first, to
 separate retrieval errors from generation errors.
 
 | condition | lawyer's norm shown | answer cites lawyer's norm | rules NLI accepts | accepted rules flagged | no answer | s / answer |
 |---|---|---|---|---|---|---|
-| **top 8 Absätze, direct + similar cases (best retriever)** | **57%** | **35%** | 91% | 16% | 10% | 146 |
+| **best retriever + case hints in the prompt (default)** | **57%** | **42%** | 89% | 15% | 8% | 195 |
+| best retriever + case hints + "keep every qualifier" prompt | 57% | 28% | 95% | 3% | 50% | 229 |
+| top 8 Absätze, best retriever (direct + similar cases) | 57% | 35% | 91% | 16% | 10% | 146 |
 | top 8 Absätze, fine-tuned e5-small (10k) only | 32% | 25% | 97% | 8% | 10% | 145 |
 | top 4 norms, all their Absätze (10k retriever) | 28% | 20% | 91% | 16% | 12% | 186 |
 | oracle: lawyer's norms shown first | 100% | 62% | 92% | 17% | 15% | 166 |
@@ -94,7 +96,19 @@ separate retrieval errors from generation errors.
   cites it for 14 of 23 questions (61%); the oracle gives the same 62%. Among eight
   plausible passages it often picks related but secondary ones, and it simplifies more
   (16% of kept rules flagged, 91% accepted by NLI): the new passages are longer, more
-  conditional norms. A stronger model is the next lever, not more retrieval.
+  conditional norms.
+- **Telling the model what lawyers cited in similar cases helps.** The similar-case
+  retriever already knows that, say, 16 of the 30 nearest cases cited § 573c BGB. Putting
+  that into the prompt ("Hinweis: In 30 ähnlichen früheren Fällen ... § 573c BGB (16 von
+  30)", only for norms among the shown passages) raises answers citing the lawyer's norm
+  from 35% to 42% (draft: 40% → 50%). With 40 questions that is 3 questions, so read it as
+  a consistent direction rather than a precise size.
+- **Asking the model to keep every qualifier backfired.** Flagged rules fell from 15% to
+  3%, but the 4B model then returned no points at all for half of the questions. The
+  qualifier problem is handled after generation instead: a flagged rule is shown as the
+  statute's own sentence ("„Der Vermieter kann nur kündigen, wenn ...“ (Wortlaut)"), so a
+  dropped condition never reaches the user as a plain statement of law.
+- A stronger model is the next lever, not more retrieval.
 - **Showing whole norms did not help.** The worked example below suggested it: the
   model saw § 573 Abs. 1 but not Abs. 2 Nr. 2, the Absatz that makes a landlord's own need
   a legitimate reason. Showing the top 4 norms with all their Absätze covers fewer
@@ -124,12 +138,13 @@ swapped statements, not dropped or inverted conditions.
 
 So a second, simple check compares the rule with the statute sentence it restates: if
 the statute restricts with "nur", "soweit", "nicht", "es sei denn", "solange",
-"spätestens" ... and the rule doesn't, the point is shown with a warning ("Vereinfacht:
-Der Gesetzestext schränkt mit „soweit“ ein") instead of as a plain statement of law. On
+"spätestens" ... and the rule doesn't, the paraphrase is replaced by the statute's own
+sentence, marked as wording ("„Der Vermieter kann nur kündigen, wenn ...“ (Wortlaut)").
+On
 the audited sample it flags **5 of the 6 wrong or simplified rules** (including the
 inverted § 637 condition) and 2 of the 14 correct ones; it also found one dropped
-exception the first pass of the audit had missed. In the default setup it flags 8% of
-accepted rules.
+exception the first pass of the audit had missed. It flags 8–16% of accepted rules,
+depending on how conditional the retrieved norms are.
 
 ## How it works
 
@@ -139,6 +154,7 @@ question ──► fine-tuned e5-small ──┬─► nearest Absätze
              fused per norm ──► top 8 Absätze ("BGB § 573 Abs. 2", title, text)
                                          │
                                          ▼
+                   + hint: the norms lawyers cited in the 30 most similar cases
                    LLM (Qwen3-4B, local), JSON schema: up to 4 points
                    {cite: one of the 8 ids, rule: what it says, relevance: why it matters}
                                          │
@@ -147,7 +163,7 @@ question ──► fine-tuned e5-small ──┬─► nearest Absätze
                    qualifiers: does `rule` drop a "nur", "soweit", "nicht" ... of the statute?
                                          │
                      no ──► point dropped │ yes ──► "§ 573 Abs. 2 BGB: <rule>
-                                         │          [Vereinfacht: ... ]  if a qualifier is missing
+                                         │          (statute wording instead if a qualifier is missing)
                                          │          Einschätzung: <relevance>"
                      nothing left ──► "Die gefundenen Gesetzesstellen beantworten
                                        Ihre Frage nicht sicher." + where to get advice
