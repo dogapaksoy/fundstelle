@@ -9,6 +9,9 @@ Kündigung des Vermieters, berechtigtes Interesse"*. `fundstelle` (German for th
 place a citation points to) bridges the two for the German Civil Code (BGB), Criminal
 Code (StGB) and Code of Civil Procedure (ZPO), and runs on a laptop CPU.
 
+The fine-tuned retrieval model is on Hugging Face:
+[dogapaksoyy/fundstelle-e5-small-gerlayqa](https://huggingface.co/dogapaksoyy/fundstelle-e5-small-gerlayqa).
+
 It is evaluated on **real questions**: 1,000 held-out questions that people posted to an
 online legal advice forum, each answered by a lawyer who cited the norms they relied on
 ([GerLayQA](https://huggingface.co/datasets/ViolaCamille/GerLayQA), Büttner & Habernal,
@@ -185,10 +188,8 @@ OpenAI-compatible server (`FUNDSTELLE_LLM=openai:<model>@<base url>`).
 
 ```bash
 docker build -t fundstelle .          # two stages, no apt; runtime image 2.2 GB
-docker run -p 8000:8000 \
-  -v $PWD/models/e5-small-gerlayqa-full:/models/e5 \
-  -e "FUNDSTELLE_RETRIEVER=dense:/models/e5+2*cases:/models/e5" \
-  fundstelle                          # then open http://localhost:8000
+docker run -p 8000:8000 fundstelle   # then open http://localhost:8000
+# retriever by default: the fine-tuned model from Hugging Face + similar-case voting
 ```
 
 **One request, end to end** (the container on 4 CPU cores, Qwen3-4B): *"Mein Vermieter

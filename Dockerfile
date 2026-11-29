@@ -15,7 +15,7 @@ FROM python:3.12-slim
 COPY --from=build /opt/venv /opt/venv
 ENV PATH=/opt/venv/bin:$PATH \
     FUNDSTELLE_DATA=/app/data \
-    FUNDSTELLE_RETRIEVER=dense:intfloat/multilingual-e5-small \
+    FUNDSTELLE_RETRIEVER="dense:dogapaksoyy/fundstelle-e5-small-gerlayqa+2*cases:dogapaksoyy/fundstelle-e5-small-gerlayqa" \
     FUNDSTELLE_LLM=llama:qwen3-4b \
     HF_HOME=/app/hf
 WORKDIR /app

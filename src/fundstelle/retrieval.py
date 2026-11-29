@@ -103,6 +103,7 @@ PREFIXES = {
     "intfloat/multilingual-e5-base": ("query: ", "passage: "),
     "intfloat/multilingual-e5-large": ("query: ", "passage: "),
     "intfloat/multilingual-e5-small": ("query: ", "passage: "),
+    "dogapaksoyy/fundstelle-e5-small-gerlayqa": ("query: ", "passage: "),  # fine-tuned e5
 }
 
 
