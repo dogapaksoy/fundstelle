@@ -123,6 +123,17 @@ def cmd_train(args: argparse.Namespace) -> None:
     (args.out / "fundstelle.json").write_text(json.dumps(meta), encoding="utf-8")
 
 
+def case_votes(retriever, queries: list[str]):
+    """Norm votes of the similar-case part of a retriever, for answer hints."""
+    from fundstelle.retrieval import Cases
+
+    parts = getattr(retriever, "retrievers", [retriever])
+    cases = next((r for r in parts if isinstance(r, Cases)), None)
+    if cases is None:
+        raise ValueError("case hints need a retriever with a cases:<model> part")
+    return cases.votes(queries)
+
+
 def cmd_answers(args: argparse.Namespace) -> None:
     from fundstelle.answer import Answerer, NLISupport
     from fundstelle.evaluate_answers import HEADER, run, summary
@@ -134,16 +145,29 @@ def cmd_answers(args: argparse.Namespace) -> None:
     questions = [q for law, k in per_law.items() for q in [x for x in test if x.law == law][:k]]
     retriever = build(args.retriever, passages, args.data)
     rankings = retriever.search([q.text for q in questions], 50)
-    answerer = Answerer(LlamaCppBackend(args.model), NLISupport())
+    llm, support = LlamaCppBackend(args.model), NLISupport()
     lines = [HEADER]
-    conditions = {"retrieved": (False, 0), "oracle": (True, 0), "norms": (False, args.norms)}
+    # name: (oracle, whole norms, case hints, keep-qualifiers prompt)
+    conditions = {
+        "retrieved": (False, 0, False, False),
+        "oracle": (True, 0, False, False),
+        "norms": (False, args.norms, False, False),
+        "hints": (False, 0, True, False),
+        "hints-keep": (False, 0, True, True),
+    }
+    votes = None
     for tag in args.conditions.split(","):
-        oracle, norms = conditions[tag]
+        oracle, norms, hint, keep = conditions[tag]
+        if hint and votes is None:
+            votes = case_votes(retriever, [q.text for q in questions])
         shown = f"top {norms} norms, all Absätze" if norms else f"top {args.k} Absätze"
         name = f"{args.model}, {'lawyer norms shown first' if oracle else shown}"
+        name += ", case hints" if hint else ""
+        name += ", keep-qualifiers prompt" if keep else ""
         out = args.out / f"{args.split}-{args.model}-{tag}.jsonl"
+        answerer = Answerer(llm, support, keep_qualifiers=keep)
         rows = run(name, answerer, questions, rankings, passages, out, k=args.k, oracle=oracle,
-                   norms=norms)  # fmt: skip
+                   norms=norms, hints=votes if hint else None)  # fmt: skip
         lines.append(summary(name, rows))
     (args.out / f"{args.split}-summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     print("\n".join(lines))

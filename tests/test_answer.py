@@ -31,9 +31,10 @@ def test_unsupported_rules_are_dropped_and_repeats_removed():
     a = Answerer(llm, fake_support)("Darf mein Vermieter kündigen?", P)
     assert len(a.draft) == 2
     assert [p.rule for p in a.kept] == ["Der Vermieter braucht ein berechtigtes Interesse."]
-    assert a.text() == (  # the statute says "nur", the rule doesn't: flagged, not dropped
-        "§ 573 Abs. 1 BGB: Der Vermieter braucht ein berechtigtes Interesse. (Vereinfacht: Der "
-        "Gesetzestext schränkt mit „nur“ ein.) Einschätzung: Das betrifft Ihren Fall."
+    assert a.kept[0].missing == ["nur"]  # the statute says "nur", the rule doesn't
+    assert a.text() == (  # so the statute's own sentence is shown instead of the paraphrase
+        "§ 573 Abs. 1 BGB: „Der Vermieter kann nur kündigen, wenn er ein berechtigtes Interesse "
+        "hat.“ (Wortlaut) Einschätzung: Das betrifft Ihren Fall."
     )
     assert a.cited_norms() == ["BGB § 573"]
 
@@ -90,3 +91,13 @@ def test_whole_norms_adds_the_other_absaetze_of_retrieved_norms():
         "BGB § 573 Abs. 1", "BGB § 573 Abs. 2"
     ]  # fmt: skip
     assert len(whole_norms([P[0], P[1]], by_norm, norms=2, max_chars=10)) == 1
+
+
+def test_prompt_lists_only_hints_for_shown_norms():
+    from fundstelle.answer import prompt
+
+    user = prompt("Darf er kündigen?", P, hints=[("BGB § 573", 12), ("BGB § 574", 9),
+                                                 ("BGB § 1", 1)])[1]["content"]  # fmt: skip
+    assert "§ 573 BGB (12 von 30)" in user
+    assert "§ 574" not in user and "§ 1 BGB" not in user  # not shown / only one case
+    assert "Hinweis" not in prompt("?", P)[1]["content"]

@@ -21,7 +21,7 @@ def test_search_and_ask_return_cited_and_checked_points():
     hits = c.post("/search", json={"question": "Darf mein Vermieter kündigen?", "k": 2}).json()
     assert hits["passages"][0]["cite"] == "§ 573 Abs. 1 BGB"
     r = c.post("/ask", json={"question": "Darf mein Vermieter kündigen?"}).json()
-    assert r["answer"].startswith("§ 573 Abs. 1 BGB: Er braucht ein berechtigtes Interesse.")
+    assert r["answer"].startswith("§ 573 Abs. 1 BGB: „Der Vermieter kann nur kündigen")
     assert [p["kept"] for p in r["points"]] == [True, False]
     assert r["trace"]["drafted"] == 2 and not r["abstained"]
     assert 'fundstelle_requests_total{kind="ask"}' in c.get("/metrics").text

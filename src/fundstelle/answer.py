@@ -39,6 +39,10 @@ Gib höchstens vier Punkte zurück, die wichtigsten zuerst. Jeder Punkt hat:
 Erfinde keine Fristen, Beträge oder Bedingungen. Wenn keine Gesetzesstelle zur Frage passt,
 gib keine Punkte zurück."""
 
+KEEP_QUALIFIERS = """
+Übernimm jede Einschränkung des Gesetzestexts in "rule", auch wenn der Satz dadurch länger
+wird: "nur", "nicht", "soweit", "sofern", "es sei denn", "solange", Fristen und Ausnahmen."""
+
 FALLBACK = (
     "Die gefundenen Gesetzesstellen beantworten Ihre Frage nicht sicher. Bitte wenden Sie "
     "sich an eine Rechtsberatung, z. B. eine Verbraucherzentrale oder einen Mieterverein."
@@ -57,6 +61,7 @@ class Point:
     relevance: str
     support: float | None = None  # NLI: does the cited passage entail ``rule``?
     missing: list[str] = field(default_factory=list)  # qualifiers of the statute it drops
+    quote: str = ""  # the statute sentence it restates, shown instead when ``missing``
 
     @property
     def supported(self) -> bool:
@@ -80,11 +85,10 @@ class Answer:
             return FALLBACK
         lines = []
         for p in self.kept:
-            warn = ""
-            if p.missing:
-                words = ", ".join(f"„{m}“" for m in p.missing)
-                warn = f" (Vereinfacht: Der Gesetzestext schränkt mit {words} ein.)"
-            lines.append(f"{cite(p.cite)}: {p.rule}{warn} Einschätzung: {p.relevance}")
+            rule = p.rule
+            if p.missing:  # the paraphrase dropped a qualifier: show the statute's own words
+                rule = f"„{p.quote}“ (Wortlaut)"
+            lines.append(f"{cite(p.cite)}: {rule} Einschätzung: {p.relevance}")
         return "\n".join(lines)
 
     def cited_norms(self, kept: bool = True) -> list[str]:
@@ -121,10 +125,23 @@ def schema(ids: Sequence[str]) -> dict:
     }
 
 
-def prompt(question: str, passages: Sequence[Passage]) -> list[dict[str, str]]:
+def prompt(question: str, passages: Sequence[Passage], hints: Sequence[tuple[str, int]] = (),
+           keep_qualifiers: bool = False, cases: int = 30) -> list[dict[str, str]]:  # fmt: skip
+    """``hints``: (norm, number of similar past cases whose lawyer cited it)."""
     context = "\n\n".join(f"[{p.id}] {p.title}\n{p.text}" for p in passages)
-    user = f"Gesetzesstellen:\n\n{context}\n\nFrage:\n{question}"
-    return [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}]
+    user = f"Gesetzesstellen:\n\n{context}\n\n"
+    shown = {p.norm_id for p in passages}
+    hints = [(n, c) for n, c in hints if n in shown and c >= 2][:5]
+    if hints:
+        listed = ", ".join(f"{cite(n)} ({c} von {cases})" for n, c in hints)
+        user += (
+            f"Hinweis: In {cases} ähnlichen früheren Fällen haben Anwältinnen und Anwälte am "
+            f"häufigsten diese der aufgeführten Gesetzesstellen zitiert: {listed}. Das ist ein "
+            "Hinweis, welche Stellen oft entscheidend sind, kein Beweis für diesen Fall.\n\n"
+        )
+    user += f"Frage:\n{question}"
+    system = SYSTEM + (KEEP_QUALIFIERS if keep_qualifiers else "")
+    return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
 _BRACKETED = re.compile(r"\s*\[[^\]]*\]")
@@ -146,10 +163,15 @@ _SENT = re.compile(r"(?<=[.;:])\s+(?=[A-ZÄÖÜ(])")
 _TOKEN = re.compile(r"[a-zäöüß]{4,}")
 
 
+def restated_sentence(passage: str, rule: str) -> str:
+    """The sentence of the statute that shares the most words with the rule."""
+    words = set(_TOKEN.findall(rule.lower()))
+    return max(_SENT.split(passage), key=lambda s: len(words & set(_TOKEN.findall(s.lower()))))
+
+
 def missing_qualifiers(passage: str, rule: str) -> list[str]:
     """Qualifiers in the statute sentence the rule restates that the rule leaves out."""
-    words = set(_TOKEN.findall(rule.lower()))
-    best = max(_SENT.split(passage), key=lambda s: len(words & set(_TOKEN.findall(s.lower()))))
+    best = restated_sentence(passage, rule)
     return [name for name, pattern in QUALIFIERS.items()
             if re.search(pattern, best, re.I) and not re.search(pattern, rule, re.I)]  # fmt: skip
 
@@ -171,12 +193,15 @@ def whole_norms(ranked: Sequence[Passage], by_norm: dict[str, list[Passage]], no
 
 
 class Answerer:
-    def __init__(self, llm: ChatBackend, support: Support | None = None) -> None:
-        self.llm, self.support = llm, support
+    def __init__(self, llm: ChatBackend, support: Support | None = None,
+                 keep_qualifiers: bool = False) -> None:  # fmt: skip
+        self.llm, self.support, self.keep_qualifiers = llm, support, keep_qualifiers
 
-    def __call__(self, question: str, passages: Sequence[Passage]) -> Answer:
+    def __call__(self, question: str, passages: Sequence[Passage],
+                 hints: Sequence[tuple[str, int]] = ()) -> Answer:  # fmt: skip
         by_id = {p.id: p for p in passages}
-        out = self.llm.complete(prompt(question, passages), schema(list(by_id)))
+        messages = prompt(question, passages, hints, self.keep_qualifiers)
+        out = self.llm.complete(messages, schema(list(by_id)))
         try:
             raw = json.loads(out.text)["points"]
         except (json.JSONDecodeError, KeyError, TypeError):
@@ -195,6 +220,9 @@ class Answerer:
                 p.support = self.support(f"{passage.title}: {passage.text}", p.rule)
         for p in draft:
             p.missing = missing_qualifiers(by_id[p.cite].text, p.rule)
+            if p.missing:
+                quote = restated_sentence(by_id[p.cite].text, p.rule)
+                p.quote = re.sub(r"^\(\d+[a-z]?\)\s*", "", quote)
         answer.kept = [p for p in draft if self.support is None or p.supported]
         return answer
 

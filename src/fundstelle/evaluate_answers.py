@@ -53,6 +53,7 @@ def run(
     k: int = 8,
     oracle: bool = False,
     norms: int = 0,
+    hints: list | None = None,
 ) -> list[dict]:
     """Answers each question once; rows already in ``out`` are reused (resumable)."""
     done = {}
@@ -61,12 +62,12 @@ def run(
     out.parent.mkdir(parents=True, exist_ok=True)
     rows = []
     with out.open("a", encoding="utf-8") as f:
-        for q, ranking in zip(questions, rankings, strict=True):
+        for n, (q, ranking) in enumerate(zip(questions, rankings, strict=True)):
             if q.id in done:
                 rows.append(done[q.id])
                 continue
             shown = context(q, ranking, passages, k, oracle, norms)
-            a = answerer(q.text, shown)
+            a = answerer(q.text, shown, hints[n] if hints else ())
             row = {
                 "id": q.id, "condition": name, "gold": list(q.gold),
                 "shown_gold": any(p.norm_id in q.gold for p in shown),

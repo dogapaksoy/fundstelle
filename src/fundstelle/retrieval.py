@@ -221,6 +221,18 @@ class Cases:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 np.save(path, self.emb)
 
+    def votes(self, queries: Sequence[str]) -> list[list[tuple[str, int]]]:
+        """For each query: (norm, how many of the neighbours' lawyers cited it), most first."""
+        q = self.encoder.encode([self.encoder.q_prefix + x for x in queries])
+        out = []
+        for row in q @ self.emb.T:
+            counts: dict[str, int] = {}
+            for j, _ in _top(row, self.neighbours):
+                for norm in self.gold[j]:
+                    counts[norm] = counts.get(norm, 0) + 1
+            out.append(sorted(counts.items(), key=lambda x: -x[1]))
+        return out
+
     def search(self, queries: Sequence[str], k: int) -> list[Ranking]:
         q = self.encoder.encode([self.encoder.q_prefix + x for x in queries])
         out = []
