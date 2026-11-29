@@ -99,7 +99,14 @@ const [corpus, cases, pBuf, cBuf, embed] = await Promise.all([
   fetch("cases.json").then((r) => r.json()),
   fetch("passages.i8").then((r) => r.arrayBuffer()),
   fetch("cases.i8").then((r) => r.arrayBuffer()),
-  pipeline("feature-extraction", "dogapaksoyy/fundstelle-e5-small-gerlayqa", { dtype: "q8" }),
+  pipeline("feature-extraction", "dogapaksoyy/fundstelle-e5-small-gerlayqa", {
+    dtype: "q8",
+    progress_callback: (e) => {  // show download progress of the model (only the large file)
+      if (e.status === "progress" && e.file && e.file.endsWith(".onnx")) {
+        $("status").textContent = `Lade Modell (einmalig ca. 120 MB) … ${Math.round(e.progress)} %`;
+      }
+    },
+  }),
 ]).catch((e) => { $("status").textContent = "Fehler beim Laden: " + e.message; throw e; });
 const P = new Int8Array(pBuf), C = new Int8Array(cBuf);
 const normOf = corpus.map(([law, norm]) => `${law} ${norm}`);
