@@ -201,6 +201,21 @@ def cmd_serve(args: argparse.Namespace) -> None:
     uvicorn.run("fundstelle.service:app", host=args.host, port=args.port)
 
 
+def cmd_train_reranker(args: argparse.Namespace) -> None:
+    import random
+
+    from fundstelle.train import rerank_pairs, train_reranker, training_questions
+
+    passages = _corpus(args.data)
+    norm_ids = {p.norm_id for p in passages}
+    held = [q for qs in splits(args.data, norm_ids).values() for q in qs]
+    questions = training_questions(args.data, held, norm_ids)
+    random.Random(1).shuffle(questions)  # a different sample than the retriever's
+    first_stage = build(f"dense:{args.retriever}", passages, args.data)
+    pairs = rerank_pairs(questions[: args.questions], passages, first_stage)
+    train_reranker(pairs, args.base, args.out)
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(prog="fundstelle")
     ap.add_argument("--data", type=Path, default=Path("data"))
@@ -235,6 +250,14 @@ def main(argv: list[str] | None = None) -> None:
     pt.add_argument("answers", nargs="+", type=Path, help="jsonl files from `answers`")
     pt.add_argument("--out", type=Path, default=Path("results/answers/perturbations.md"))
     pt.set_defaults(func=cmd_perturb)
+
+    tr = sub.add_parser("train-reranker", help="fine-tune a cross-encoder on GerLayQA")
+    tr.add_argument("--base", default="cross-encoder/mmarco-mMiniLMv2-L12-H384-v1")
+    tr.add_argument("--retriever", default="models/e5-small-gerlayqa-full",
+                    help="embedding model that mines hard negatives")  # fmt: skip
+    tr.add_argument("--out", type=Path, default=Path("models/reranker-gerlayqa"))
+    tr.add_argument("--questions", type=int, default=6000)
+    tr.set_defaults(func=cmd_train_reranker)
 
     d = sub.add_parser("download", help="fetch BGB, StGB and ZPO from gesetze-im-internet.de")
     d.set_defaults(func=cmd_download)
