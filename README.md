@@ -64,6 +64,17 @@ online legal advice forum, each answered by a lawyer who cited the norms they re
   weight 2) were chosen on the 200 dev questions; the test set was run once.
 - **Indexing whole norms helps a little** (41.9% → 43.6%): the model was trained with whole
   norms as targets, and Absätze without their neighbours lose context.
+- **A cross-encoder reranker did not help.** Re-scoring the top 10–30 norms with a
+  multilingual cross-encoder (mMiniLM-L12, trained on mMARCO) lowered dev hit@1 from 26.5%
+  to 4–25% depending on how its order was fused with the first stage's. Fine-tuning it on
+  6,000 GerLayQA questions with hard negatives barely changed that. A sanity check shows
+  why: the fine-tuned reranker now prefers the cited norm over a random norm (34 of 40
+  questions, up from 23) but not over the first stage's best wrong candidate (16 of 40,
+  chance level). It learned the topic, not the fine distinction (§ 573 vs. § 573c) the first
+  stage already makes with 22.6k cases behind it. A likely cause is that long questions and
+  norms are cut to 384 tokens; it also costs 2.7 s per question on a CPU instead of 0.08 s.
+  Not adopted; the code is in `Rerank`, `fundstelle train-reranker` and
+  [`experiments/`](experiments).
 - **Rank fusion with BM25 hurts the fine-tuned model** (37.8% → 31.1%): once the
   embeddings know the domain, BM25 mostly adds noise from shared story words.
 - **ZPO stays weak** (24% with the best retriever vs. 73% for BGB and 62% for StGB). It
