@@ -107,3 +107,65 @@ def train(triples: list[tuple[str, str, str]], base: str, out: Path, epochs: int
     model.save(str(out))
     shutil.rmtree(out / "checkpoints", ignore_errors=True)
     return out
+
+
+def rerank_pairs(
+    questions: list[Question],
+    passages: list[Passage],
+    retriever,
+    negatives: int = 3,
+    depth: int = 30,
+    max_chars: int = 1200,
+    seed: int = 0,
+) -> list[tuple[str, str, float]]:
+    """(question, norm text, label) for training a cross-encoder: each cited norm is a
+    positive; ``negatives`` norms the first stage ranks in its top ``depth`` but the lawyer
+    did not cite are hard negatives. Use a first stage without similar-case voting here:
+    on training questions the cases retriever would find the question itself."""
+    texts: dict[str, list[str]] = {}
+    titles: dict[str, str] = {}
+    for p in passages:
+        texts.setdefault(p.norm_id, []).append(p.text)
+        titles.setdefault(p.norm_id, p.title)
+    doc = {n: f"{n} {titles[n]}: {' '.join(t)}"[:max_chars] for n, t in texts.items()}
+    rng = random.Random(seed)
+    out = []
+    rankings = retriever.search([q.text for q in questions], 100)
+    for q, ranking in zip(questions, rankings, strict=True):
+        ranked = list(dict.fromkeys(passages[i].norm_id for i, _ in ranking))[:depth]
+        wrong = [n for n in ranked if n not in q.gold]
+        out.append((q.text, doc[q.gold[0]], 1.0))
+        for n in rng.sample(wrong, min(negatives, len(wrong))):
+            out.append((q.text, doc[n], 0.0))
+    return out
+
+
+def train_reranker(pairs: list[tuple[str, str, float]], base: str, out: Path,
+                   batch_size: int = 16, lr: float = 2e-5) -> Path:  # fmt: skip
+    from datasets import Dataset
+    from sentence_transformers.cross_encoder import (
+        CrossEncoder,
+        CrossEncoderTrainer,
+        CrossEncoderTrainingArguments,
+    )
+    from sentence_transformers.cross_encoder.losses import BinaryCrossEntropyLoss
+
+    model = CrossEncoder(base, num_labels=1, max_length=384, device="cpu")
+    ds = Dataset.from_dict({
+        "query": [q for q, _, _ in pairs],
+        "document": [d for _, d, _ in pairs],
+        "label": [y for _, _, y in pairs],
+    })  # fmt: skip
+    args = CrossEncoderTrainingArguments(
+        output_dir=str(out / "checkpoints"), num_train_epochs=1,
+        per_device_train_batch_size=batch_size, learning_rate=lr, warmup_ratio=0.1,
+        logging_steps=50, save_strategy="steps", save_steps=200, save_total_limit=1,
+        report_to=[], use_cpu=True, seed=0,
+    )  # fmt: skip
+    loss = BinaryCrossEntropyLoss(model)
+    trainer = CrossEncoderTrainer(model=model, args=args, train_dataset=ds, loss=loss)
+    resume = any((out / "checkpoints").glob("checkpoint-*"))
+    trainer.train(resume_from_checkpoint=resume or None)
+    model.save(str(out))
+    shutil.rmtree(out / "checkpoints", ignore_errors=True)
+    return out

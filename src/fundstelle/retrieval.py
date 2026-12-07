@@ -258,3 +258,47 @@ def _top(scores: np.ndarray, k: int) -> Ranking:
 def norms(ranking: Ranking, passages: Sequence[Passage]) -> list[str]:
     """Distinct norms in rank order: a norm ranks where its best passage ranks."""
     return list(dict.fromkeys(passages[i].norm_id for i, _ in ranking))
+
+
+class Rerank:
+    """Second stage: a cross-encoder reads (question, norm) pairs for the top ``depth``
+    norms of a first-stage retriever and re-orders them. Its order is fused with the first
+    stage's (reciprocal rank, ``weight`` for the cross-encoder), so a reranker that is
+    unsure cannot throw away what the first stage got right."""
+
+    def __init__(self, base: Retriever, passages: Sequence[Passage], model: str,
+                 depth: int = 30, weight: float = 1.0, c: int = 60, max_chars: int = 1200,
+                 batch_size: int = 32) -> None:  # fmt: skip
+        from sentence_transformers import CrossEncoder
+
+        self.base, self.passages, self.depth, self.weight, self.c = base, passages, depth, weight, c
+        self.name = f"{base.name}>rerank:{model.split('/')[-1]}"
+        self.model = CrossEncoder(model, device="cpu", max_length=512)
+        self.batch_size = batch_size
+        texts: dict[str, list[str]] = {}
+        titles: dict[str, str] = {}
+        for p in passages:
+            texts.setdefault(p.norm_id, []).append(p.text)
+            titles.setdefault(p.norm_id, p.title)
+        self.doc = {n: f"{n} {titles[n]}: {' '.join(t)}"[:max_chars] for n, t in texts.items()}
+
+    def scores(self, query: str, norms: Sequence[str]) -> np.ndarray:
+        pairs = [(query, self.doc[n]) for n in norms]
+        return np.asarray(self.model.predict(pairs, batch_size=self.batch_size,
+                                             show_progress_bar=False))  # fmt: skip
+
+    def search(self, queries: Sequence[str], k: int) -> list[Ranking]:
+        out = []
+        for query, ranking in zip(queries, self.base.search(queries, 100), strict=True):
+            first: dict[str, int] = {}
+            for i, _ in ranking:
+                first.setdefault(self.passages[i].norm_id, i)
+            cands = list(first)[: self.depth]
+            order = np.argsort(-self.scores(query, cands)) if cands else []
+            fused = {n: 1 / (self.c + r + 1) for r, n in enumerate(cands)}
+            for r, j in enumerate(order):
+                fused[cands[j]] += self.weight / (self.c + r + 1)
+            rest = list(first)[self.depth :]  # beyond the reranked depth, keep first-stage order
+            top = sorted(cands, key=lambda n: -fused[n]) + rest
+            out.append([(first[n], float(len(top) - r)) for r, n in enumerate(top[:k])])
+        return out
